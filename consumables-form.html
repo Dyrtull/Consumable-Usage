@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Consumables Tracker</title>
+    <!-- Import Quagga2 Barcode Scanner Library -->
+    <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2@1/dist/quagga.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            /* Changed gradient slightly to distinguish from the main inventory app */
+            background: linear-gradient(135deg, #f6d365 0%, #fda085 100%);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            padding: 40px;
+            max-width: 500px;
+            width: 100%;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+        
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        
+        .form-group {
+            margin-bottom: 25px;
+        }
+        
+        label {
+            display: block;
+            color: #333;
+            font-weight: 600;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+        
+        input, select {
+            width: 100%;
+            padding: 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+        
+        input:focus, select:focus {
+            outline: none;
+            border-color: #fda085;
+        }
+        
+        /* Scanner Button */
+        .scan-btn {
+            background: #333;
+            color: white;
+            margin-bottom: 20px;
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 15px;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        
+        .scan-btn:hover {
+            transform: scale(0.98);
+        }
+
+        /* Submit Button */
+        .btn-submit {
+            background: #fda085; /* Matches gradient */
+            color: white;
+            width: 100%;
+            padding: 15px;
+            border: none;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            margin-top: 10px;
+        }
+        
+        .btn-submit:hover {
+            box-shadow: 0 5px 15px rgba(253, 160, 133, 0.4);
+            transform: translateY(-2px);
+        }
+
+        .btn-submit:active {
+            transform: scale(0.98);
+        }
+
+        /* Styles for the camera container */
+        #reader {
+            width: 100%;
+            margin-bottom: 20px;
+            border-radius: 10px;
+            overflow: hidden;
+            display: none; /* Hidden by default */
+            background: #000;
+            position: relative;
+        }
+
+        #reader video {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+        
+        #reader canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .message {
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            display: none;
+            font-size: 14px;
+        }
+        
+        .message.success {
+            background: #c6f6d5;
+            color: #22543d;
+        }
+        
+        .message.error {
+            background: #fed7d7;
+            color: #742a2a;
+        }
+        
+        .loading {
+            display: none;
+            text-align: center;
+            color: #fda085;
+            margin: 20px 0;
+        }
+        
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #fda085;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📦 Consumables</h1>
+        <p class="subtitle">Track item usage</p>
+        
+        <div id="message" class="message"></div>
+        
+        <!-- Camera Viewfinder Area -->
+        <div id="reader"></div>
+
+        <button onclick="toggleCamera()" id="scanButton" class="scan-btn">
+            📷 Scan Barcode
+        </button>
+        
+        <form id="consumablesForm" onsubmit="handleFormSubmit(event)">
+            <div class="form-group">
+                <label for="itemId">Item Barcode</label>
+                <input type="text" id="itemId" placeholder="Scan or type barcode..." required>
+            </div>
+            
+            <div class="form-group">
+                <label for="quantity">Quantity Used</label>
+                <input type="number" id="quantity" placeholder="e.g., 1" min="1" value="1" required>
+            </div>
+            
+            <button type="submit" class="btn-submit">
+                Submit Usage
+            </button>
+        </form>
+        
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p>Recording...</p>
+        </div>
+    </div>
+
+    <script>
+        // NOTE: You may want to create a separate Make.com scenario for consumables
+        // or update your existing scenario to handle the "CONSUMED" action type.
+        const WEBHOOK_URL = 'https://hook.us2.make.com/ds1x59x5b9n8ngpbga3p9r7gp8uf349w';
+
+        // --- Barcode Scanner Logic ---
+        let isScanning = false;
+
+        function toggleCamera() {
+            const readerDiv = document.getElementById('reader');
+            const scanBtn = document.getElementById('scanButton');
+
+            if (isScanning) {
+                Quagga.stop();
+                readerDiv.style.display = 'none';
+                scanBtn.innerHTML = '📷 Scan Barcode';
+                scanBtn.style.background = '#333';
+                isScanning = false;
+            } else {
+                readerDiv.style.display = 'block';
+                scanBtn.innerHTML = '❌ Stop Scanning';
+                scanBtn.style.background = '#e53e3e';
+                isScanning = true;
+
+                Quagga.init({
+                    inputStream: {
+                        name: "Live",
+                        type: "LiveStream",
+                        target: document.querySelector('#reader'),
+                        constraints: {
+                            width: 640,
+                            height: 480,
+                            facingMode: "environment"
+                        },
+                    },
+                    decoder: {
+                        readers: ["code_128_reader", "ean_reader", "upc_reader", "code_39_reader"]
+                    },
+                }, function(err) {
+                    if (err) {
+                        console.error(err);
+                        showMessage('❌ Camera error', 'error');
+                        isScanning = false;
+                        readerDiv.style.display = 'none';
+                        return;
+                    }
+                    Quagga.start();
+                });
+
+                Quagga.onDetected(onBarcodeDetected);
+            }
+        }
+
+        function onBarcodeDetected(result) {
+            const code = result.codeResult.code;
+            const cleanedText = code.trim();
+            document.getElementById('itemId').value = cleanedText;
+            
+            // Visual feedback
+            const originalColor = document.getElementById('itemId').style.borderColor;
+            document.getElementById('itemId').style.borderColor = '#48bb78';
+            setTimeout(() => {
+                document.getElementById('itemId').style.borderColor = originalColor;
+            }, 500);
+
+            // Play a beep sound (optional, simple feedback)
+            // const audio = new Audio('beep.mp3'); audio.play().catch(e=>{});
+
+            toggleCamera(); // Stop scanning after successful detection
+        }
+
+        async function handleFormSubmit(e) {
+            e.preventDefault();
+            
+            const itemId = document.getElementById('itemId').value.trim();
+            const quantity = document.getElementById('quantity').value;
+            
+            if (!itemId || !quantity) {
+                showMessage('Please fill in all fields', 'error');
+                return;
+            }
+            
+            document.getElementById('loading').style.display = 'block';
+            document.getElementById('message').style.display = 'none';
+            
+            try {
+                const response = await fetch(WEBHOOK_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        item_id: itemId,
+                        quantity: parseInt(quantity),
+                        action: 'CONSUMED', // Differentiates this from Check-in/out
+                        timestamp: new Date().toISOString()
+                    })
+                });
+                
+                document.getElementById('loading').style.display = 'none';
+                
+                if (response.ok) {
+                    showMessage(`✅ Recorded usage of ${quantity} item(s).`, 'success');
+                    // Reset form
+                    document.getElementById('itemId').value = '';
+                    document.getElementById('quantity').value = '1';
+                } else {
+                    showMessage('❌ Server error. Try again.', 'error');
+                }
+            } catch (error) {
+                document.getElementById('loading').style.display = 'none';
+                showMessage('❌ Network error.', 'error');
+                console.error('Error:', error);
+            }
+        }
+        
+        function showMessage(text, type) {
+            const messageDiv = document.getElementById('message');
+            messageDiv.textContent = text;
+            messageDiv.className = 'message ' + type;
+            messageDiv.style.display = 'block';
+        }
+    </script>
+</body>
+</html>
